@@ -1019,11 +1019,16 @@ void GcsServer::PrintDebugState() const {
 }
 
 RedisClientOptions GcsServer::GetRedisClientOptions() {
-  return RedisClientOptions{config_.redis_address,
-                            config_.redis_port,
-                            config_.redis_username,
-                            config_.redis_password,
-                            config_.enable_redis_ssl};
+  RedisClientOptions options{config_.redis_address,
+                             config_.redis_port,
+                             config_.redis_username,
+                             config_.redis_password,
+                             config_.enable_redis_ssl};
+  options.enable_entra_auth = config_.redis_enable_entra_auth;
+  options.entra_client_id = config_.redis_entra_client_id;
+  options.entra_resource = config_.redis_entra_resource;
+  options.entra_username = config_.redis_entra_username;
+  return options;
 }
 
 void GcsServer::InitMetricsExporter(int metrics_agent_port) {

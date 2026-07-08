@@ -29,6 +29,7 @@ from ray._common.network_utils import (
     node_ip_address_from_perspective,
     parse_address,
 )
+from ray._common.utils import env_bool
 from ray._private.resource_and_label_spec import ResourceAndLabelSpec
 from ray._private.resource_isolation_config import ResourceIsolationConfig
 from ray._raylet import GcsClient, GcsClientOptions, NodeID
@@ -1593,6 +1594,22 @@ def start_gcs_server(
         command += [f"--redis_username={redis_username}"]
     if redis_password:
         command += [f"--redis_password={redis_password}"]
+
+    # Microsoft Entra ID (Azure AD) authentication for the external Redis.
+    # These can also be supplied purely via the environment (the GCS server
+    # reads the same RAY_REDIS_ENTRA_* variables); we forward them explicitly so
+    # the configuration is visible in the GCS server's command line.
+    if env_bool("RAY_REDIS_ENTRA_AUTH_ENABLED", False):
+        command += ["--redis_enable_entra_auth=true"]
+        entra_client_id = os.environ.get("RAY_REDIS_ENTRA_CLIENT_ID")
+        if entra_client_id:
+            command += [f"--redis_entra_client_id={entra_client_id}"]
+        entra_resource = os.environ.get("RAY_REDIS_ENTRA_RESOURCE")
+        if entra_resource:
+            command += [f"--redis_entra_resource={entra_resource}"]
+        entra_username = os.environ.get("RAY_REDIS_ENTRA_USERNAME")
+        if entra_username:
+            command += [f"--redis_entra_username={entra_username}"]
 
     stdout_file = subprocess.DEVNULL if stdout_filepath else None
     stderr_file = subprocess.DEVNULL if stderr_filepath else None

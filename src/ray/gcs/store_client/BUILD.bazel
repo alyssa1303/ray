@@ -17,17 +17,20 @@ ray_cc_library(
     srcs = [
         "redis_async_context.cc",
         "redis_context.cc",
+        "redis_entra_token_provider.cc",
         "redis_store_client.cc",
     ],
     hdrs = [
         "redis_async_context.h",
         "redis_context.h",
+        "redis_entra_token_provider.h",
         "redis_store_client.h",
     ],
     deps = [
         ":store_client",
         "//:hiredis",
         "//src/ray/asio:instrumented_io_context",
+        "//src/ray/asio:periodical_runner",
         "//src/ray/common:ray_config",
         "//src/ray/common:status",
         "//src/ray/gcs/postable",
@@ -35,10 +38,14 @@ ray_cc_library(
         "//src/ray/util:clock",
         "//src/ray/util:container_util",
         "//src/ray/util:exponential_backoff",
+        "//src/ray/util:logging",
         "//src/ray/util:network_util",
         "@boost//:asio",
+        "@boost//:beast",
+        "@com_google_absl//absl/strings",
         "@com_google_absl//absl/strings:str_format",
         "@com_google_absl//absl/synchronization",
+        "@nlohmann_json",
     ],
 )
 

@@ -50,6 +50,53 @@ Setting up Redis
 
 
 After you back the GCS with Redis, it recovers its state from Redis when it restarts.
+
+Authenticating to Redis with Microsoft Entra ID
+-----------------------------------------------
+
+In addition to a static password (or Redis ACL username and password), the GCS can
+authenticate to Redis using `Microsoft Entra ID <https://learn.microsoft.com/azure/azure-cache-for-redis/cache-azure-active-directory-for-authentication>`_
+(formerly Azure AD) when running on Azure, for example with `Azure Cache for Redis
+<https://learn.microsoft.com/azure/azure-cache-for-redis/>`_ or Azure Managed Redis.
+Unlike a password, Entra authentication uses a short-lived OAuth access token that the
+GCS acquires from the `Azure Instance Metadata Service (IMDS) <https://learn.microsoft.com/azure/virtual-machines/instance-metadata-service>`_
+managed-identity endpoint. The GCS automatically refreshes the token and re-authenticates
+the live connection before the token expires.
+
+Enable it by setting the following environment variables on the Ray head node (the GCS
+process inherits them):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Environment variable
+     - Description
+   * - ``RAY_REDIS_ENTRA_AUTH_ENABLED``
+     - Set to ``true`` to enable Entra authentication. ``RAY_REDIS_PASSWORD`` is then ignored.
+   * - ``RAY_REDIS_ENTRA_CLIENT_ID``
+     - Optional. Client (application) id of a user-assigned managed identity. Leave unset to use the system-assigned managed identity.
+   * - ``RAY_REDIS_ENTRA_USERNAME``
+     - Optional. Explicit Redis ACL username. Leave unset to derive it from the access token's ``oid`` (object id) claim, which is what Azure Cache for Redis expects.
+   * - ``RAY_REDIS_ENTRA_RESOURCE``
+     - Optional. Resource/audience for the access token. Defaults to ``https://redis.azure.com``.
+
+For example, with ``ray start`` and a system-assigned managed identity:
+
+.. code-block:: shell
+
+  RAY_REDIS_ADDRESS=redis_ip:port \
+  RAY_REDIS_ENTRA_AUTH_ENABLED=true \
+  ray start --head --redis-enable-ssl
+
+The managed identity must be granted a Redis data-access policy (for example, the
+``Data Owner`` access policy) on the target cache.
+
+.. note::
+
+  Entra authentication requires the GCS to reach the Azure IMDS endpoint
+  (``169.254.169.254``), so the head node must run on an Azure VM or AKS node with a
+  managed identity assigned.
+
 While the GCS recovers, each raylet tries to reconnect to it.
 If a raylet can't reconnect for more than 60 seconds, that raylet exits and the corresponding node fails.
 Set this timeout threshold with the OS environment variable ``RAY_gcs_rpc_server_reconnect_timeout_s``.

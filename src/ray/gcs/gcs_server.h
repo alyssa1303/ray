@@ -65,6 +65,12 @@ struct GcsServerConfig {
   std::string redis_address;
   uint16_t redis_port = 6379;
   bool enable_redis_ssl = false;
+  // Microsoft Entra ID (Azure AD) authentication for the external Redis used by
+  // GCS fault tolerance.
+  bool redis_enable_entra_auth = false;
+  std::string redis_entra_client_id;
+  std::string redis_entra_resource;
+  std::string redis_entra_username;
   bool retry_redis = true;
   bool enable_sharding_conn = false;
   std::string node_ip_address;

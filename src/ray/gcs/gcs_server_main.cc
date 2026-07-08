@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include "absl/strings/ascii.h"
 #include "gflags/gflags.h"
 #include "ray/common/constants.h"
 #include "ray/common/metrics.h"
@@ -50,12 +51,56 @@ DEFINE_int32(metrics_agent_port, -1, "The port of metrics agent.");
 DEFINE_string(config_list, "", "The config list of gcs.");
 DEFINE_string(redis_username, "", "The username of Redis.");
 DEFINE_string(redis_password, "", "The password of Redis.");
+DEFINE_bool(redis_enable_entra_auth,
+            false,
+            "Use Microsoft Entra ID (Azure AD) managed-identity authentication for "
+            "Redis instead of a static password.");
+DEFINE_string(redis_entra_client_id,
+              "",
+              "Client id of the user-assigned managed identity to use for Entra Redis "
+              "authentication. Empty uses the system-assigned managed identity.");
+DEFINE_string(redis_entra_resource,
+              "",
+              "Resource/audience to request the Entra access token for. Defaults to "
+              "the Azure Cache for Redis resource.");
+DEFINE_string(redis_entra_username,
+              "",
+              "Explicit Redis ACL username to use with Entra authentication. Empty "
+              "derives it from the access token's object id.");
 DEFINE_bool(retry_redis, false, "Whether to retry to connect to Redis.");
 DEFINE_string(node_ip_address, "", "The IP address of the node.");
 DEFINE_string(node_id, "", "The ID of the node where GCS runs (head node).");
 DEFINE_string(session_name, "", "session_name: The current Ray session name.");
 DEFINE_string(ray_commit, "", "The commit hash of Ray.");
 DEFINE_string(session_dir, "", "The path of this ray session directory.");
+
+namespace {
+
+// Reads a string flag, falling back to an environment variable when the flag is
+// empty. Lets the Entra config be supplied via either mechanism.
+std::string FlagOrEnv(const std::string &flag_value, const char *env_var) {
+  if (!flag_value.empty()) {
+    return flag_value;
+  }
+  const char *env = std::getenv(env_var);
+  return env != nullptr ? std::string(env) : std::string();
+}
+
+// Reads a boolean flag, falling back to an environment variable ("1"/"true"/
+// "yes", case-insensitive) when the flag is unset.
+bool BoolFlagOrEnv(bool flag_value, const char *env_var) {
+  if (flag_value) {
+    return true;
+  }
+  const char *env = std::getenv(env_var);
+  if (env == nullptr) {
+    return false;
+  }
+  std::string value = absl::AsciiStrToLower(env);
+  return value == "1" || value == "true" || value == "yes";
+}
+
+}  // namespace
 
 int main(int argc, char *argv[]) {
   gflags::ParseCommandLineFlags(&argc, &argv, true);
@@ -110,6 +155,14 @@ int main(int argc, char *argv[]) {
       << "config_list is not a valid base64-encoded string.";
   const std::string redis_password = FLAGS_redis_password;
   const std::string redis_username = FLAGS_redis_username;
+  const bool redis_enable_entra_auth =
+      BoolFlagOrEnv(FLAGS_redis_enable_entra_auth, "RAY_REDIS_ENTRA_AUTH_ENABLED");
+  const std::string redis_entra_client_id =
+      FlagOrEnv(FLAGS_redis_entra_client_id, "RAY_REDIS_ENTRA_CLIENT_ID");
+  const std::string redis_entra_resource =
+      FlagOrEnv(FLAGS_redis_entra_resource, "RAY_REDIS_ENTRA_RESOURCE");
+  const std::string redis_entra_username =
+      FlagOrEnv(FLAGS_redis_entra_username, "RAY_REDIS_ENTRA_USERNAME");
   const bool retry_redis = FLAGS_retry_redis;
   const std::string node_ip_address = FLAGS_node_ip_address;
   const std::string node_id = FLAGS_node_id;
@@ -170,6 +223,10 @@ int main(int argc, char *argv[]) {
   gcs_server_config.enable_redis_ssl = FLAGS_redis_enable_ssl;
   gcs_server_config.redis_password = redis_password;
   gcs_server_config.redis_username = redis_username;
+  gcs_server_config.redis_enable_entra_auth = redis_enable_entra_auth;
+  gcs_server_config.redis_entra_client_id = redis_entra_client_id;
+  gcs_server_config.redis_entra_resource = redis_entra_resource;
+  gcs_server_config.redis_entra_username = redis_entra_username;
   gcs_server_config.retry_redis = retry_redis;
   gcs_server_config.node_ip_address = node_ip_address;
   gcs_server_config.node_id = node_id;

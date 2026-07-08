@@ -27,6 +27,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "ray/common/ray_config.h"
+#include "ray/gcs/store_client/redis_entra_token_provider.h"
 #include "ray/util/container_util.h"
 #include "ray/util/logging.h"
 
@@ -36,6 +37,46 @@ namespace gcs {
 namespace {
 
 constexpr std::string_view kClusterSeparator = "@";
+
+// Builds a token provider from Redis client options when Entra auth is enabled.
+std::unique_ptr<RedisEntraTokenProvider> MakeEntraTokenProvider(
+    const RedisClientOptions &options) {
+  RedisEntraTokenProviderConfig config;
+  config.client_id = options.entra_client_id;
+  if (!options.entra_resource.empty()) {
+    config.resource = options.entra_resource;
+  }
+  config.username_override = options.entra_username;
+  return std::make_unique<RedisEntraTokenProvider>(std::move(config));
+}
+
+// Resolves the username/password to use for the initial Redis connection. When
+// Entra auth is enabled, an access token is acquired and used as the password
+// (with the username derived from the token), and the provider/expiry are
+// returned so the caller can start auto-refresh. The process crashes if a token
+// cannot be acquired, matching the fail-fast behavior of the rest of GCS Redis
+// initialization.
+std::unique_ptr<RedisEntraTokenProvider> ResolveRedisCredentials(
+    const RedisClientOptions &options,
+    std::string *username,
+    std::string *password,
+    int64_t *token_expiry_unix_s) {
+  *username = options.username;
+  *password = options.password;
+  *token_expiry_unix_s = 0;
+  if (!options.enable_entra_auth) {
+    return nullptr;
+  }
+  auto provider = MakeEntraTokenProvider(options);
+  EntraToken token;
+  RAY_CHECK_OK(provider->FetchToken(&token))
+      << "Failed to acquire a Microsoft Entra ID token for Redis.";
+  *username = token.username;
+  *password = token.access_token;
+  *token_expiry_unix_s = token.expiry_unix_s;
+  RAY_LOG(INFO) << "Acquired initial Microsoft Entra ID token for Redis authentication.";
+  return provider;
+}
 
 // "[, ], -, ?, *, ^, \" are special chars in Redis pattern matching.
 // escape them with / according to the doc:
@@ -126,12 +167,21 @@ RedisStoreClient::RedisStoreClient(instrumented_io_context &io_service,
       external_storage_namespace_(::RayConfig::instance().external_storage_namespace()),
       primary_context_(std::make_shared<RedisContext>(io_service, clock)) {
   RAY_CHECK(!options.ip.empty()) << "Redis IP address cannot be empty.";
+  std::string username;
+  std::string password;
+  int64_t token_expiry_unix_s = 0;
+  auto entra_provider =
+      ResolveRedisCredentials(options, &username, &password, &token_expiry_unix_s);
   RAY_CHECK_OK(primary_context_->Connect(options.ip,
                                          options.port,
-                                         /*username=*/options.username,
-                                         /*password=*/options.password,
+                                         /*username=*/username,
+                                         /*password=*/password,
                                          /*enable_ssl=*/options.enable_ssl))
       << "Failed to connect to Redis.";
+  if (entra_provider != nullptr) {
+    primary_context_->StartEntraTokenRefresh(
+        std::move(entra_provider), username, token_expiry_unix_s);
+  }
   RAY_CHECK(!absl::StrContains(external_storage_namespace_, kClusterSeparator))
       << "Storage namespace (" << external_storage_namespace_ << ") shouldn't contain "
       << kClusterSeparator << ".";

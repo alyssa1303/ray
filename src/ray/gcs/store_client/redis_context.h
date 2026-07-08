@@ -23,8 +23,10 @@
 #include <vector>
 
 #include "ray/asio/instrumented_io_context.h"
+#include "ray/asio/periodical_runner.h"
 #include "ray/common/status.h"
 #include "ray/gcs/store_client/redis_async_context.h"
+#include "ray/gcs/store_client/redis_entra_token_provider.h"
 #include "ray/stats/metric.h"
 #include "ray/stats/tag_defs.h"
 #include "ray/util/clock.h"
@@ -176,6 +178,20 @@ class RedisContext {
 
   instrumented_io_context &io_service() { return io_service_; }
 
+  /// Enables Microsoft Entra ID (Azure AD) token auto-refresh for this
+  /// connection. Must be called after a successful `Connect` that authenticated
+  /// using an Entra access token. A background task periodically acquires a
+  /// fresh token before the current one expires and re-authenticates the live
+  /// sync and async contexts with `AUTH`.
+  ///
+  /// \param provider The token provider used to acquire refreshed tokens.
+  /// \param username The Redis ACL username to re-authenticate with.
+  /// \param initial_expiry_unix_s Expiry of the token used for the initial
+  ///        connection, as a Unix timestamp in seconds.
+  void StartEntraTokenRefresh(std::unique_ptr<RedisEntraTokenProvider> provider,
+                              std::string username,
+                              int64_t initial_expiry_unix_s);
+
  private:
   /// Run an arbitrary Redis command synchronously.
   ///
@@ -186,6 +202,10 @@ class RedisContext {
   void ValidateRedisDB();
 
   bool IsRedisSentinel();
+
+  /// Periodic callback that refreshes the Entra token and re-authenticates the
+  /// connection when the current token is close to expiry.
+  void MaybeRefreshEntraToken();
 
   Status ConnectRedisCluster(const std::string &username,
                              const std::string &password,
@@ -199,6 +219,13 @@ class RedisContext {
   redisSSLContext *ssl_context_;
   std::unique_ptr<RedisAsyncContext> redis_async_context_;
   int64_t redis_db_probe_timeout_milliseconds_;
+
+  // Microsoft Entra ID token auto-refresh state. Populated only when Entra auth
+  // is enabled via StartEntraTokenRefresh.
+  std::unique_ptr<RedisEntraTokenProvider> entra_token_provider_;
+  std::shared_ptr<PeriodicalRunner> entra_refresh_runner_;
+  std::string entra_username_;
+  int64_t entra_token_expiry_unix_s_ = 0;
 };
 
 }  // namespace ray::gcs

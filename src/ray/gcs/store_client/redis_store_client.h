@@ -99,6 +99,21 @@ struct RedisClientOptions {
 
   // Whether to use TLS/SSL for the connection.
   bool enable_ssl = false;
+
+  // Microsoft Entra ID (Azure AD) authentication. When enabled, the GCS server
+  // acquires a short-lived OAuth access token from the Azure IMDS managed
+  // identity endpoint and uses it as the Redis credential, transparently
+  // refreshing and re-authenticating before the token expires. `username` and
+  // `password` are ignored when this is enabled (the username is derived from
+  // the token's `oid` claim unless `entra_username` is set).
+  bool enable_entra_auth = false;
+  // Optional client id of a user-assigned managed identity. Empty means the
+  // system-assigned managed identity is used.
+  std::string entra_client_id;
+  // Optional resource/audience override for the access token.
+  std::string entra_resource;
+  // Optional explicit Redis ACL username to use with Entra auth.
+  std::string entra_username;
 };
 
 // StoreClient using Redis as persistence backend.

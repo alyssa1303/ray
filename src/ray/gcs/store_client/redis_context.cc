@@ -751,6 +751,79 @@ void RedisContext::RunArgvAsync(std::vector<std::string> args,
   request_context->Run();
 }
 
+void RedisContext::StartEntraTokenRefresh(
+    std::unique_ptr<RedisEntraTokenProvider> provider,
+    std::string username,
+    int64_t initial_expiry_unix_s) {
+  RAY_CHECK(provider != nullptr);
+  // How often we check whether the token needs refreshing.
+  constexpr uint64_t kEntraRefreshCheckPeriodMs = 60 * 1000;
+
+  entra_token_provider_ = std::move(provider);
+  entra_username_ = std::move(username);
+  entra_token_expiry_unix_s_ = initial_expiry_unix_s;
+
+  entra_refresh_runner_ = PeriodicalRunner::Create(io_service_);
+  entra_refresh_runner_->RunFnPeriodically([this]() { MaybeRefreshEntraToken(); },
+                                           kEntraRefreshCheckPeriodMs,
+                                           "RedisContext.EntraTokenRefresh");
+  RAY_LOG(INFO) << "Started Microsoft Entra ID token auto-refresh for Redis. Current "
+                << "token expires at unix time " << entra_token_expiry_unix_s_ << "s.";
+}
+
+void RedisContext::MaybeRefreshEntraToken() {
+  RAY_CHECK(entra_token_provider_ != nullptr);
+  // Refresh once the token is within this window of expiring, so that a fresh
+  // token is in place well before the old one becomes invalid.
+  constexpr int64_t kEntraRefreshBufferSeconds = 5 * 60;
+
+  const int64_t now_s = clock_.NowUnixMillis() / 1000;
+  if (now_s < entra_token_expiry_unix_s_ - kEntraRefreshBufferSeconds) {
+    // Token still valid for a while; nothing to do.
+    return;
+  }
+
+  EntraToken token;
+  Status status = entra_token_provider_->FetchToken(&token);
+  if (!status.ok()) {
+    RAY_LOG(WARNING) << "Failed to refresh Microsoft Entra ID token for Redis; will "
+                     << "retry on the next interval. Error: " << status.ToString();
+    return;
+  }
+
+  // The username is normally stable across refreshes, but honor any change.
+  if (!token.username.empty()) {
+    entra_username_ = token.username;
+  }
+
+  // Re-authenticate the live connections with the refreshed token. The async
+  // context handles ongoing operations; the sync context is used during
+  // (re)initialization. Authenticate both to stay consistent.
+  std::vector<std::string> auth_cmd = {"AUTH", entra_username_, token.access_token};
+  if (context_) {
+    Status sync_status = AuthenticateRedis(context_.get(),
+                                           entra_username_,
+                                           token.access_token,
+                                           redis_db_probe_timeout_milliseconds_);
+    if (!sync_status.ok()) {
+      RAY_LOG(WARNING) << "Failed to re-authenticate Redis sync context with refreshed "
+                       << "Entra token: " << sync_status.ToString();
+    }
+  }
+  if (redis_async_context_) {
+    RunArgvAsync(auth_cmd, [](const std::shared_ptr<CallbackReply> &reply) {
+      if (reply && reply->IsError()) {
+        RAY_LOG(WARNING) << "Failed to re-authenticate Redis async context with "
+                         << "refreshed Entra token: " << reply->ReadAsStatus().ToString();
+      }
+    });
+  }
+
+  entra_token_expiry_unix_s_ = token.expiry_unix_s;
+  RAY_LOG(INFO) << "Refreshed Microsoft Entra ID token for Redis. New token expires at "
+                << "unix time " << entra_token_expiry_unix_s_ << "s.";
+}
+
 }  // namespace gcs
 
 }  // namespace ray
